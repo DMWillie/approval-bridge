@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.approvalbridge.desktop</string>
+<key>CFBundleName</key><string>Approval Bridge</string>
+<key>CFBundleDisplayName</key><string>Approval Bridge</string>
+<key>CFBundleExecutable</key><string>ApprovalBridge</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSUIElement</key><true/>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSAccessibilityUsageDescription</key><string>仅识别 Cursor 已出现的原生审批卡片，并在用户通过 Ping Island 明确批准或拒绝后操作同一张卡片的原按钮。</string>
+</dict></plist>

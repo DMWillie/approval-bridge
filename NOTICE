@@ -1,0 +1,14 @@
+Approval Bridge is an independent, experimental macOS integration project.
+It is not affiliated with or endorsed by Cursor, CodeBuddy, or Ping Island.
+Product and company names are trademarks of their respective owners.
+
+The Ping Island local approval wire format was studied for interoperability:
+https://github.com/erha19/ping-island
+Upstream Ping Island is separately licensed under Apache-2.0 (see its LICENSE.md).
+This source distribution does not include Ping Island binaries or a vendored
+copy of its source tree. Review upstream licensing when adding or distributing
+upstream code; the MIT license here does not relicense third-party material.
+
+macOS frameworks and SDKs are provided by Apple and are not distributed here.
+Cursor and CodeBuddy application code, installation bundles, and private
+configuration are not part of this distribution.

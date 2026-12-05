@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68,<82"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "approval-bridge-cli"
+version = "0.3.0"
+description = "Read-only diagnostics for the experimental macOS Approval Bridge client"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = []
+
+[project.scripts]
+approval-bridge = "approval_bridge:main"
+
+[tool.setuptools]
+package-dir = {"" = "cli"}
+py-modules = ["approval_bridge"]
