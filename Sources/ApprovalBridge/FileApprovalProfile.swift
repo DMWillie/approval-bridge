@@ -23,7 +23,7 @@ enum FileApprovalProfile {
             "action_fields": nodes.filter { $0.classes.contains(actionClass) }.count,
             "path_fields": nodes.filter { $0.classes.contains(pathClass) }.count,
             "settings_markers": nodes.filter { $0.classes.contains(settingsClass) }.count,
-            "outside_warnings": nodes.filter { $0.role == "AXStaticText" && ($0.label.hasPrefix(editReason) || $0.label.hasPrefix(createReason)) }.count,
+            "outside_warnings": nodes.filter { $0.role == "AXStaticText" && ApprovalText.containsFileWarning($0.label) }.count,
             "buttons": nodes.filter { $0.role == "AXButton" }.count]
             .merging(CompactFileHeader.diagnostics(nodes, cursorVersion: cursorVersion)) { previous, _ in previous }
     }
@@ -62,32 +62,35 @@ enum FileApprovalProfile {
             action = lineAction
             path = linePath
         }
-        let kind: ApprovalKind
-        let reason: String
-        if action == "Edit" { kind = .fileEdit; reason = editReason }
-        else if action == "Write" || action == "Create" { kind = .fileCreate; reason = createReason }
-        else { return nil }
-
+        guard let kind = ApprovalText.fileKind(action) else { return nil }
         let warnings = nodes.filter { node in
-            node.role == "AXStaticText" && (node.label.hasPrefix(editReason) || node.label.hasPrefix(createReason))
+            node.role == "AXStaticText" && ApprovalText.containsFileWarning(node.label)
         }
-        guard warnings.count == 1,
-              warnings[0].label == reason || warnings[0].label.hasPrefix(reason + " You can change this behavior in ") else { return nil }
+        guard warnings.count == 1, ApprovalText.warning(warnings[0].label, kind: kind, complete: false) else { return nil }
+        let reason = warnings[0].label
         let settings = nodes.indices.filter { nodes[$0].classes.contains(settingsClass) }
         let allow = nodes.indices.filter {
             nodes[$0].role == "AXButton" && nodes[$0].classes.contains("ui-button") &&
             ApprovalPolicy.buttonLabel(nodes[$0].label) == "Run"
         }
         let deny = nodes.indices.filter {
-            nodes[$0].role == "AXButton" && nodes[$0].classes.contains("ui-button") && nodes[$0].label == "Skip"
+            nodes[$0].role == "AXButton" && nodes[$0].classes.contains("ui-button") && ApprovalPolicy.buttonLabel(nodes[$0].label) == "Skip"
         }
         guard settings.count == 1, allow.count == 1, deny.count == 1,
-              nodes[settings[0]].role == "AXButton", nodes[settings[0]].label == "Settings",
+              nodes[settings[0]].role == "AXButton", ApprovalPolicy.buttonLabel(nodes[settings[0]].label) == "Settings",
               nodes[settings[0]].enabled, nodes[allow[0]].enabled, nodes[deny[0]].enabled,
               Set([settings[0], allow[0], deny[0]]).count == 3,
               nodes.filter({ $0.role == "AXButton" }).count == (headerIndex == nil ? 3 : 4),
               !nodes.contains(where: { $0.role == "AXLink" }) else { return nil }
         if let headerIndex, [settings[0], allow[0], deny[0]].contains(headerIndex) { return nil }
+        guard let layout = FlattenedMCPProfile.layout(root), layout.count == nodes.count,
+              let titleIndex = headerIndex ?? nodes.firstIndex(where: { $0.classes.contains(line) }),
+              let warningIndex = nodes.firstIndex(where: { $0.role == "AXStaticText" && $0.label == reason }) else { return nil }
+        let accounted = [titleIndex, settings[0], allow[0], deny[0], warningIndex].map { layout[$0].descendants }
+        for index in nodes.indices where !accounted.contains(where: { $0.contains(index) }) {
+            guard nodes[index].role == "AXGroup", nodes[index].label.isEmpty else { return nil }
+        }
+        guard nodes[warningIndex].children.isEmpty else { return nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let bytes = try? encoder.encode(root), bytes.count <= 256 * 1024 else { return nil }

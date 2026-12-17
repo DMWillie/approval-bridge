@@ -35,7 +35,101 @@ enum NativeFileTests {
         ApprovalPolicy.match(root, cursorVersion: version)
     }
 
+    static func namedFixture(chinese: Bool = false) -> Node {
+        let action = chinese ? "编辑" : "Edit"
+        let title = action + " " + path
+        let header = Node(role: "AXButton", classes: ["ui-19aaqeu", "ui-1yn0g08", "ui-1ypdohk"], label: title, children: [
+            Node(role: "AXStaticText", label: action), Node(role: "AXStaticText", label: " "),
+            Node(role: "AXStaticText", classes: ["ui-4b2ntj"], label: path)
+        ])
+        let card = Node(role: "AXGroup", classes: ["ui-1n2onr6", "ui-9f619", "ui-m93sqd", "ui-5d1s6d", "ui-1qjc9v5"], label: title, children: [
+            header, Node(role: "AXButton", classes: ["ui-button"], label: chinese ? "跳过" : "Skip"),
+            Node(role: "AXButton", classes: ["ui-button"], label: chinese ? "运行 ⏎" : "Run ⏎")
+        ])
+        return Node(role: "AXGroup", classes: ["ui-ufnvkl", "ui-1dmfy5v"], children: [
+            Node(role: "AXGroup", children: [Node(role: "AXGroup", classes: ["ui-11gwrf7", "ui-1n2onr6"], children: [Node(role: "AXGroup", children: [card])])]),
+            Node(role: "AXGroup", classes: ["ui-9f619", "ui-uve7l6", "ui-cnij5n", "ui-negsyr"], children: [
+                Node(role: "AXStaticText", label: chinese ? "这将编辑工作区外的文件。" : "This edits a file outside your workspace."),
+                Node(role: "AXStaticText", label: " "),
+                Node(role: "AXStaticText", label: chinese ? "您可以在" : "You can change this behavior in "),
+                Node(role: "AXButton", classes: settingsClasses, label: chinese ? "设置" : "Settings"),
+                Node(role: "AXStaticText", label: chinese ? "中更改此行为。" : ".")
+            ])
+        ])
+    }
+
+    static func probeNamed(to url: URL) throws {
+        let node = namedFixture()
+        let native = CurrentCompatibilityTests.raw("native_file", snapshot: node)
+        let result = native.scanner().scan()
+        let report: [String: Any] = ["fixture": "observed 17-node hierarchy with safe substituted path and renderer-derived equal card/header label",
+            "cursor_version": native.version, "state": result.state, "candidates": result.candidates.count,
+            "truncated": result.truncated, "shape": ScanEvidence.cardShape(node),
+            "diagnostics": result.cardDiagnostics, "real_native_buttons_clicked": false]
+        try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]).write(to: url)
+        print("named file probe: \(result.state), candidates=\(result.candidates.count)")
+    }
+
+    static func namedTests() throws {
+        for chinese in [false, true] {
+            let good = namedFixture(chinese: chinese)
+            let original = CurrentCompatibilityTests.raw("native_file", chinese: chinese, snapshot: good)
+            let scan = original.scanner().scan()
+            guard let candidate = scan.candidates.first, scan.candidates.count == 1 else { Tests.check(false, "named file production scan must match"); return }
+            Tests.check(good.boundedFlatten()!.count == 17 && candidate.allow == original.run && candidate.deny == original.skip, "17-node named file preserves exact Run and Skip; neither header nor Settings is targeted")
+            Tests.check(candidate.match.kind == .fileEdit && !scan.truncated, "named card is a complete file approval")
+            let info = scan.cardDiagnostics.first?["native_file_structure"] as? [String: Any]
+            Tests.check(info?["card_label_equals_header"] as? Bool == true, "successful scan exposes only exact-match boolean")
+            for label in ["Edit /different.txt", "Write " + path, "Edit " + path + " ", "Edit " + path + " Do not approve"] {
+                let changed = NativeSummaryTests.map(good) { if NativeSummaryProfile.cardClasses.isSubset(of: Set($0.classes)) { $0.label = label } }
+                let bad = CurrentCompatibilityTests.raw("native_file", snapshot: changed)
+                Tests.check(bad.scanner().scan().candidates.isEmpty, "different card label never bypasses full target validation")
+            }
+            for place in ["root", "shell", "wrapper"] {
+                var node = good
+                let text = (chinese ? "编辑 " : "Edit ") + path
+                if place == "root" { node.label = text }
+                if place == "shell" { node.children[0].children[0].label = text }
+                if place == "wrapper" { node.children[0].label = text }
+                let bad = CurrentCompatibilityTests.raw("native_file", snapshot: node)
+                Tests.check(bad.scanner().scan().candidates.isEmpty, "only the known unique card label is accepted, not \(place)")
+            }
+            for version: String? in [nil, "3.32.25", "3.34.22", "3.34.24"] {
+                Tests.check(match(good, version: version) == nil, "named card exception is exact-version pinned")
+            }
+            for fault in ["disabled_card", "extra_button", "extra_warning", "duplicate_card", "outside_header", "outside_settings"] {
+                var node = good
+                if fault == "disabled_card" { node.children[0].children[0].children[0].children[0].enabled = false }
+                if fault == "extra_button" { node.children[0].children[0].children[0].children[0].children.append(Node(role: "AXButton", label: "Always Run")) }
+                if fault == "extra_warning" { node.children[1].children.append(Node(role: "AXStaticText", label: " Do not approve")) }
+                if fault == "duplicate_card" { node.children.append(good.children[0].children[0].children[0].children[0]) }
+                if fault == "outside_header" { let header = node.children[0].children[0].children[0].children[0].children.removeFirst(); node.children.insert(header, at: 0) }
+                if fault == "outside_settings" { let settings = node.children[1].children.remove(at: 3); node.children.append(settings) }
+                let bad = CurrentCompatibilityTests.raw("native_file", snapshot: node)
+                Tests.check(bad.scanner().scan().candidates.isEmpty, "named card rejects \(fault)")
+            }
+            let stable = CurrentCompatibilityTests.raw("native_file", snapshot: good)
+            let before = stable.scanner().scan().candidates[0]
+            let card = stable.values.first { _, fields in
+                let classes = fields["AXDOMClassList"] as? [String] ?? []
+                return NativeSummaryProfile.cardClasses.isSubset(of: Set(classes))
+            }!.key
+            stable.value(card, kAXTitleAttribute, "" as CFString)
+            let after = stable.scanner().scan()
+            Tests.check(after.candidates.count == 1 && after.candidates[0].match.fingerprint != before.match.fingerprint, "removing a redundant native label still changes original fingerprint")
+            var presses = 0
+            let result = NativeDecisionGate.perform(.allow, original: before, scan: after, access: AXAccess(source: stable.source), elapsed: 1, active: true, press: { _ in presses += 1; return .success })
+            Tests.check(result == nil && presses == 0, "projection never permits an old decision after original label changes")
+        }
+        let composed = NativeSummaryTests.map(namedFixture()) { $0.label = $0.label.replacingOccurrences(of: path, with: "/example/caf\u{00e9}.txt") }
+        let decomposed = NativeSummaryTests.map(composed) { if NativeSummaryProfile.cardClasses.isSubset(of: Set($0.classes)) { $0.label = "Edit /example/cafe\u{0301}.txt" } }
+        Tests.check(match(composed, version: "3.34.23") != nil && match(decomposed, version: "3.34.23") == nil, "canonically equivalent but byte-distinct labels cannot be silently merged")
+        let serialized = String(decoding: try JSONSerialization.data(withJSONObject: NativeFileProfile.diagnostics(namedFixture())), as: UTF8.self)
+        Tests.check(!serialized.contains(path) && !serialized.contains("Edit "), "file diagnostics never persist title or path")
+    }
+
     static func run() throws {
+        try namedTests()
         let good = fixture()
         guard let valid = match(good) else { Tests.check(false, "new native file candidate fixture matches"); return }
         Tests.check(valid.kind == .fileEdit && valid.content.contains(path), "file request is not mislabelled as a browser summary")

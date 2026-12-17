@@ -104,10 +104,14 @@ final class AXAccess {
         return role == kAXStaticTextRole ? title : ""
     }
     private(set) var summaryFieldDiagnostic: [String: Any] = [:]
+    func noteSummaryFailure(index: Int) { summaryFieldDiagnostic["element_index"] = index }
 
-    func summaryFields(_ element: AXUIElement, role: String) -> [String: String]? {
-        let safeRoles = ["AXGroup", "AXStaticText", "AXButton", "AXLink", "AXImage"]
-        summaryFieldDiagnostic = ["role": safeRoles.contains(role) ? role : "other"]
+    /// `permitCurrentControls` is only set for 3.34.23 native-card roots. It lets menu wrappers and
+    /// menu triggers carry AXPress as recorded metadata; profiles still decide whether that shape is allowed,
+    /// and only the exact native Run/Skip buttons can ever become press targets.
+    func summaryFields(_ element: AXUIElement, role: String, permitCurrentControls: Bool = false) -> [String: String]? {
+        let safeRoles = ["AXGroup", "AXStaticText", "AXButton", "AXLink", "AXImage", "AXPopUpButton"]
+        summaryFieldDiagnostic = ["role": safeRoles.contains(role) ? role : "other", "current_controls_permitted": permitCurrentControls]
         func reject(_ reason: String) -> [String: String]? {
             summaryFieldDiagnostic["failure"] = reason
             return nil
@@ -123,7 +127,8 @@ final class AXAccess {
         }
         guard readErrors.isEmpty else { return reject("attribute_read_error") }
         let texts = fields.values.filter { !$0.isEmpty }.map { role == kAXButtonRole ? ApprovalPolicy.buttonLabel($0) : $0 }
-        guard Set(texts).count <= 1 else { return reject("conflicting_text_sources") }
+        let menuTrigger = permitCurrentControls && role == kAXPopUpButtonRole
+        guard menuTrigger || Set(texts).count <= 1 else { return reject("conflicting_text_sources") }
         guard !flag(element, "AXHidden") else { return reject("hidden_node") }
         let (error, actions) = source.actions(element)
         summaryFieldDiagnostic["actions_error"] = error.rawValue
@@ -133,8 +138,9 @@ final class AXAccess {
         summaryFieldDiagnostic["action_count"] = actions.count
         guard actions.count <= 8 else { return reject("action_limit") }
         let settingsLink = role == "AXLink" && NativeFileProfile.settingsClasses.isSubset(of: Set(classes(element)))
+        let currentControl = permitCurrentControls && (role == "AXGroup" || role == kAXPopUpButtonRole)
         guard actions.allSatisfy({ $0 == "AXScrollToVisible" || $0 == "AXShowMenu" ||
-            ((role == kAXButtonRole || settingsLink) && $0 == kAXPressAction) }) else { return reject("unsupported_action") }
+            ((role == kAXButtonRole || settingsLink || currentControl) && $0 == kAXPressAction) }) else { return reject("unsupported_action") }
         fields["actions"] = actions.sorted().joined(separator: ",")
         guard readErrors.isEmpty else { return reject("attribute_read_error") }
         summaryFieldDiagnostic["failure"] = "none"

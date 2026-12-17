@@ -256,6 +256,7 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let id = change.cancelID, let wait = pending, wait.0 == id {
             wait.2.cancel()
             pending = nil
+            recordHistory("withdrawn", wait.1)
             lastResult = "旧审批请求已撤回；卡片恢复有效后会自动重新展示，不执行任何操作"
         }
         if let attempt = change.start { forward(attempt) }
@@ -312,6 +313,7 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let token = CancellationToken()
         pending = (id, candidate, token, attempt.startedAt)
         forwarded += 1
+        recordHistory("forwarded", candidate)
         lastResult = "等待明确允许／拒绝；错过后会自动续发，原卡片失效才停止"
         let request = IslandProtocol.request(id: id, content: candidate.match.content, windowLabel: candidate.windowLabel, rejectLabel: candidate.match.rejectLabel, kind: candidate.match.kind)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -343,17 +345,26 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             valid(wait.1, scan: result, elapsed: now - wait.3)
         let current = result.candidates.count == 1 ? result.candidates.first : nil
         guard let choice = relay.resolve(id: id, outcome: reply, currentCard: current, eligible: eligible, now: now) else {
+            recordHistory("not_pressed", wait.1)
             lastResult = "未取得有效操作决定；未点击，仍有效的待审批会自动重新展示"
             refresh()
             return
         }
         let clicked = NativeDecisionGate.perform(choice, original: wait.1, scan: result,
             elapsed: RelayClock.now - wait.3, active: monitoring && !runMode.diagnosticsOnly && AXIsProcessTrusted())
+        recordHistory(clicked == .success ? "pressed" : "press_failed", wait.1, choice: choice)
         if clicked == .success {
             clicks += 1
             lastResult = "已向 Cursor 原按钮发送 \(choice == .allow ? "允许一次" : "拒绝／跳过")；不代表命令已执行成功"
         } else { lastResult = "Cursor 拒绝可访问性按钮操作；未重试" }
         refresh()
+    }
+
+    private var historyURL: URL { BridgeEnvironment.directory.appendingPathComponent(ApprovalHistory.fileName) }
+
+    private func recordHistory(_ event: String, _ candidate: LiveCandidate, choice: RelayAction? = nil) {
+        guard !runMode.diagnosticsOnly else { return }
+        ApprovalHistory.record(event: event, kind: candidate.match.kind, choice: choice, at: historyURL)
     }
 
     private func writeStatus(_ result: ScanResult) {
@@ -363,7 +374,8 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "state": result.state, "last_result": lastResult, "nodes_visited": result.nodesVisited,
             "scan_truncated": result.truncated, "recognized_candidates": result.candidates.count,
             "forwarded_requests": forwarded, "native_button_actions": clicks, "pending": pending != nil,
-            "supported_profile": "terminal, outside_workspace_file, pinned_mcp_3.32.24, native_summary_3.32.25; exact unique visible gates; summary parameters unavailable",
+            "supported_profile": "legacy profiles; current 3.34.23 full-risk-envelope candidates for shell, MCP, summary and file; summary parameters unavailable",
+            "compatibility_candidate_version": CursorCompatibility.current, "current_renderer_ui_verified": false,
             "mcp_native_verified": false, "cursor_hooks_changed": false,
             "button_hints": runMode.diagnosticsOnly ? [] : result.hints, "role_counts": result.roleCounts,
             "electron_accessibility_activation_result": result.activationResult,
@@ -393,6 +405,9 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "card_diagnostics": result.cardDiagnostics,
             "scan_evidence": result.scanEvidence,
             "target_process_id": result.targetPID, "target_version": result.targetVersion,
+            "approval_history_file": runMode.diagnosticsOnly ? "" : historyURL.path,
+            "approval_history_count": runMode.diagnosticsOnly ? 0 : ApprovalHistory.count(at: historyURL),
+            "recent_approval_history": runMode.diagnosticsOnly ? [] : ApprovalHistory.recent(at: historyURL),
         ]
         do { try BridgeEnvironment.saveStatus(data) }
         catch { statusItem.button?.toolTip = "诊断状态未能保存；请检查本应用状态目录权限。" }

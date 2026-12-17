@@ -32,7 +32,7 @@ struct Node: Codable, Equatable {
     }
 }
 
-enum ApprovalKind: String {
+enum ApprovalKind: String, CaseIterable {
     case terminal, fileEdit, fileCreate, mcp, nativeSummary
 
     var title: String {
@@ -88,16 +88,32 @@ enum ApprovalPolicy {
             label.removeLast()
             label = normalize(label)
         }
-        return label
+        return ApprovalText.button(label)
+    }
+
+    /// Same exact comparison as `buttonLabel`, after removing invisible scalars (format characters and
+    /// variation selectors) that some renderers attach to captions. Visible text must still be exactly equal.
+    static func visibleButtonLabel(_ value: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in value.unicodeScalars {
+            if scalar.properties.generalCategory == .format { continue }
+            if (0xFE00...0xFE0F).contains(scalar.value) || (0xE0100...0xE01EF).contains(scalar.value) { continue }
+            scalars.append(scalar)
+        }
+        return buttonLabel(String(scalars))
     }
 
     static func match(_ root: Node, cursorVersion: String? = nil) -> ApprovalMatch? {
+        if AgentTrayProfile.isRoot(root.classes) { return AgentTrayProfile.evaluate(root, cursorVersion: cursorVersion).match }
         if FileApprovalProfile.isRow(root.classes) {
             if ShellRowProfile.present(in: root) { return ShellRowProfile.match(root, cursorVersion: cursorVersion) }
             if MCPApprovalProfile.present(in: root) { return MCPApprovalProfile.match(root, cursorVersion: cursorVersion) }
             return FileApprovalProfile.match(root, cursorVersion: cursorVersion)
         }
         if NativeSummaryProfile.isRoot(root.classes) {
+            if ShellRowProfile.present(in: root) { return CurrentApprovalProfile.shell(root, cursorVersion: cursorVersion) }
+            guard !CurrentApprovalProfile.containsPressableControl(root) else { return nil }
+            if MCPApprovalProfile.present(in: root) { return CurrentApprovalProfile.mcp(root, cursorVersion: cursorVersion) }
             if NativeFileProfile.hasFileSignals(root) { return NativeFileProfile.match(root, cursorVersion: cursorVersion) }
             return NativeSummaryProfile.match(root, cursorVersion: cursorVersion)
         }

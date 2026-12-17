@@ -188,12 +188,17 @@ final class AccessibilityScanner {
             result.shallowTree.append(["window_index": currentWindowIndex, "depth": depth,
                 "role": role, "children": childElements.count])
         }
-        if classes.contains(CardProfiles.shellRoot), classes.contains(CardProfiles.pending) {
+        if classes.contains(CardProfiles.shellRoot), classes.contains(CardProfiles.pending),
+           !CursorCompatibility.currentEnvelope(application.version),
+           !lineage.contains(where: { ShellRowProfile.riskStackClasses.isSubset(of: Set(access.classes($0))) }) {
             inspectCard(element, window: window, application: application)
         }
         if role == kAXButtonRole, classes.contains(CardProfiles.run),
            !result.candidates.contains(where: { access.same($0.allow, element) }) {
-            if let container = lineage.reversed().first(where: { CardProfiles.isInspectableRoot(access.classes($0)) }) {
+            if CursorCompatibility.currentEnvelope(application.version) ||
+                (application.version != ShellRowProfile.version && lineage.contains(where: { ShellRowProfile.riskStackClasses.isSubset(of: Set(access.classes($0))) })) {
+                inspectCurrentEnvelope(lineage, window: window, application: application, expectedRun: element)
+            } else if let container = lineage.reversed().first(where: { CardProfiles.isInspectableRoot(access.classes($0)) }) {
                 inspectCard(container, window: window, application: application, expectedRun: element)
             } else if application.version == ShellRowProfile.version,
                       let row = lineage.reversed().first(where: { FileApprovalProfile.isRow(access.classes($0)) }) {
@@ -204,9 +209,18 @@ final class AccessibilityScanner {
                     "ancestor_markers": lineage.suffix(12).map { access.classes($0).filter { $0.hasPrefix("ui-shell-tool-call") || $0.hasPrefix("ui-tool-call-card") } }])
             }
         }
-        if role == kAXButtonRole, classes.contains("ui-button"), !classes.contains(CardProfiles.run),
+        let trayRoot = lineage.reversed().first(where: { AgentTrayProfile.isRoot(access.classes($0)) })
+        let trayHandled = trayRoot != nil && CursorCompatibility.currentEnvelope(application.version)
+        if role == kAXButtonRole, classes.contains("ui-button"), trayHandled, let trayRoot,
+           ["Run", "Skip"].contains(ApprovalPolicy.visibleButtonLabel(access.label(element))) {
+            let isRun = ApprovalPolicy.visibleButtonLabel(access.label(element)) == "Run"
+            inspectCard(trayRoot, window: window, application: application, expectedRun: isRun ? element : nil)
+        }
+        if role == kAXButtonRole, classes.contains("ui-button"), !classes.contains(CardProfiles.run), !trayHandled,
            ApprovalPolicy.buttonLabel(access.label(element)) == "Run" {
-            if let row = lineage.reversed().first(where: { FileApprovalProfile.isRow(access.classes($0)) }) {
+            if CursorCompatibility.currentEnvelope(application.version) {
+                inspectCurrentEnvelope(lineage, window: window, application: application, expectedRun: element)
+            } else if let row = lineage.reversed().first(where: { FileApprovalProfile.isRow(access.classes($0)) }) {
                 inspectCard(row, window: window, application: application, expectedRun: element)
             } else {
                 let stacks = lineage.filter { ShellRowProfile.riskStackClasses.isSubset(of: Set(access.classes($0))) }
@@ -224,12 +238,15 @@ final class AccessibilityScanner {
             let container = lineage.reversed().first { ShellRowProfile.riskStackClasses.isSubset(of: Set(access.classes($0))) }
                 ?? lineage.reversed().first { Set(["ui-11gwrf7", "ui-1n2onr6"]).isSubset(of: Set(access.classes($0))) }
                 ?? element
-            inspectUnverifiedMCP(container, application: application)
+            if CursorCompatibility.currentEnvelope(application.version) {
+                inspectCurrentEnvelope(lineage, window: window, application: application)
+            } else { inspectUnverifiedMCP(container, application: application) }
         }
         if role == kAXButtonRole {
             let label = access.label(element)
             let nativeApprovalButton = classes.contains("ui-shell-tool-call__run-btn") || classes.contains("ui-shell-tool-call__skip-btn")
-            if (nativeApprovalButton || ApprovalPolicy.approveLabels.union(ApprovalPolicy.rejectLabels).contains(label)), result.hints.count < 30 {
+            let labels = ApprovalPolicy.approveLabels.union(ApprovalPolicy.rejectLabels)
+            if (nativeApprovalButton || labels.contains(label) || labels.contains(ApprovalPolicy.visibleButtonLabel(label))), result.hints.count < 30 {
                 result.hints.append(["window_index": currentWindowIndex, "role": role,
                     "native_run_button": classes.contains("ui-shell-tool-call__run-btn"),
                     "native_skip_button": classes.contains("ui-shell-tool-call__skip-btn")])
@@ -238,6 +255,19 @@ final class AccessibilityScanner {
         guard firstVisit else { return }
         let branch = ancestors + [["role": role, "classes": classes, "identifier": identifier]]
         for child in childElements { walk(child, window: window, application: application, ancestors: branch, depth: depth + 1, lineage: lineage + [element]) }
+    }
+
+    private func inspectCurrentEnvelope(_ lineage: [AXUIElement], window: AXUIElement,
+                                        application: AXScanTarget, expectedRun: AXUIElement? = nil) {
+        let stacks = lineage.filter { ShellRowProfile.riskStackClasses.isSubset(of: Set(access.classes($0))) }
+        let shells = lineage.filter { NativeSummaryProfile.shellClasses.isSubset(of: Set(access.classes($0))) }
+        guard stacks.count == 1, shells.count <= 1, let root = stacks.first else {
+            result.truncated = true
+            recordCardDiagnostic(["matched": false, "failure": "current_approval_boundary_unavailable",
+                "risk_stacks": stacks.count, "shells": shells.count, "approval_eligible": false])
+            return
+        }
+        inspectCard(root, window: window, application: application, expectedRun: expectedRun)
     }
 
     private func inspectUnverifiedMCP(_ element: AXUIElement, application: AXScanTarget) {
@@ -263,22 +293,39 @@ final class AccessibilityScanner {
         guard inspectedRoots.insert(element).inserted else { return }
         var elements: [AXUIElement] = []
         var failure = ""
-        guard let snapshot = capture(element, elements: &elements, depth: 0, failure: &failure,
-                                     headerDescendant: NativeSummaryProfile.isRoot(access.classes(element)),
-                                     summaryCapture: NativeSummaryProfile.isRoot(access.classes(element))) else {
+        let rootClasses = access.classes(element)
+        let trayRoot = AgentTrayProfile.isRoot(rootClasses)
+        let nativeRoot = NativeSummaryProfile.isRoot(rootClasses) || trayRoot
+        let permitCurrentControls = nativeRoot && CursorCompatibility.currentEnvelope(application.version)
+        var captured = capture(element, elements: &elements, depth: 0, failure: &failure,
+                               headerDescendant: nativeRoot, summaryCapture: nativeRoot,
+                               permitCurrentControls: permitCurrentControls)
+        if permitCurrentControls, !trayRoot, let first = captured, !ShellRowProfile.present(in: first),
+           CurrentApprovalProfile.containsPressableControl(first) ||
+            (first.boundedFlatten(maxNodes: ApprovalPolicy.maximumCardNodes)?.contains { $0.role == kAXPopUpButtonRole } ?? true) {
+            elements = []
+            failure = ""
+            captured = capture(element, elements: &elements, depth: 0, failure: &failure,
+                               headerDescendant: nativeRoot, summaryCapture: nativeRoot)
+        }
+        guard let snapshot = captured else {
             result.truncated = true
             let fieldDiagnostic = failure == "summary_sources_or_actions" ? access.summaryFieldDiagnostic : [:]
             var observation: [String: Any] = [:]
+            var trayStructure: [String: Any] = [:]
             if failure == "summary_sources_or_actions" {
                 var diagnosticElements: [AXUIElement] = []
                 var diagnosticFailure = ""
                 if let observed = capture(element, elements: &diagnosticElements, depth: 0,
                                           failure: &diagnosticFailure, headerDescendant: true) {
                     observation = ScanEvidence.cardShape(observed)
+                    if trayRoot { trayStructure = AgentTrayProfile.diagnostics(observed) }
                 } else { observation = ["complete": false, "failure": diagnosticFailure] }
             }
             recordCardDiagnostic(["nodes": elements.count, "matched": false, "failure": failure,
-                "field_diagnostic": fieldDiagnostic, "diagnostic_only_shape": observation, "approval_eligible": false])
+                "profile": trayRoot ? "agent_tray_3.34.23" : "unknown",
+                "field_diagnostic": fieldDiagnostic, "diagnostic_only_shape": observation,
+                "agent_tray_structure": trayStructure, "approval_eligible": false])
             return
         }
         let cursorVersion = application.version
@@ -286,6 +333,12 @@ final class AccessibilityScanner {
             result.truncated = true
             recordCardDiagnostic(["nodes": elements.count, "matched": false,
                 "profile": CardProfiles.rootProfile(snapshot) ?? "unknown", "failure": "content_or_button_constraints",
+                "compatibility": CursorCompatibility.diagnostic(snapshot, version: cursorVersion),
+                "current_shell_failure": NativeSummaryProfile.isRoot(snapshot.classes) && ShellRowProfile.present(in: snapshot) ? CurrentApprovalProfile.shellEvaluation(snapshot, cursorVersion: cursorVersion).failure : "",
+                "agent_tray_failure": trayRoot ? AgentTrayProfile.evaluate(snapshot, cursorVersion: cursorVersion).failure : "",
+                "agent_tray_structure": trayRoot ? AgentTrayProfile.diagnostics(snapshot) : [:],
+                "tray_shape": trayRoot ? ScanEvidence.cardShape(snapshot) : [:],
+                "native_file_structure": NativeSummaryProfile.isRoot(snapshot.classes) && NativeFileProfile.hasFileSignals(snapshot) ? NativeFileProfile.diagnostics(snapshot) : [:],
                 "summary_shape": NativeSummaryProfile.isRoot(snapshot.classes) ? ScanEvidence.cardShape(snapshot) : [:],
                 "shell_row_structure": FileApprovalProfile.isRow(snapshot.classes) && ShellRowProfile.present(in: snapshot) ? ShellRowProfile.diagnostics(snapshot, cursorVersion: cursorVersion) : [:],
                 "file_structure": FileApprovalProfile.isRow(snapshot.classes) && !MCPApprovalProfile.present(in: snapshot) && !ShellRowProfile.present(in: snapshot) ? FileApprovalProfile.diagnostics(snapshot, cursorVersion: cursorVersion) : [:],
@@ -305,7 +358,8 @@ final class AccessibilityScanner {
             result.candidates.append(candidate)
         }
         recordCardDiagnostic(["nodes": elements.count, "matched": true, "visible": visible,
-            "profile": CardProfiles.rootProfile(snapshot) ?? "unknown"])
+            "profile": CardProfiles.rootProfile(snapshot) ?? "unknown",
+            "native_file_structure": NativeSummaryProfile.isRoot(snapshot.classes) && NativeFileProfile.hasFileSignals(snapshot) ? NativeFileProfile.diagnostics(snapshot) : [:]])
     }
 
     private func childrenForScan(_ element: AXUIElement) -> [AXUIElement] {
@@ -348,7 +402,7 @@ final class AccessibilityScanner {
         }
     }
 
-    private func capture(_ element: AXUIElement, elements: inout [AXUIElement], depth: Int, failure: inout String, headerDescendant: Bool = false, summaryCapture: Bool = false) -> Node? {
+    private func capture(_ element: AXUIElement, elements: inout [AXUIElement], depth: Int, failure: inout String, headerDescendant: Bool = false, summaryCapture: Bool = false, permitCurrentControls: Bool = false) -> Node? {
         guard depth < 40 else { failure = "depth_limit"; return nil }
         guard elements.count < ApprovalPolicy.maximumCardNodes else { failure = "node_limit"; return nil }
         guard ProcessInfo.processInfo.systemUptime < deadline else { failure = "scan_deadline"; return nil }
@@ -363,13 +417,17 @@ final class AccessibilityScanner {
             node.label = label
         }
         if summaryCapture {
-            guard let fields = access.summaryFields(element, role: role) else { failure = "summary_sources_or_actions"; return nil }
+            guard let fields = access.summaryFields(element, role: role, permitCurrentControls: permitCurrentControls) else {
+                access.noteSummaryFailure(index: elements.count - 1)
+                failure = "summary_sources_or_actions"; return nil
+            }
             node.sourceFields = fields
         }
         for child in childrenForScan(element) {
             guard let captured = capture(child, elements: &elements, depth: depth + 1, failure: &failure,
                                          headerDescendant: headerDescendant || CompactFileHeader.isHeader(node) || ShellRowProfile.isTextRegion(node) || MCPApprovalProfile.isTextRegion(node),
-                                         summaryCapture: summaryCapture) else { return nil }
+                                         summaryCapture: summaryCapture,
+                                         permitCurrentControls: permitCurrentControls) else { return nil }
             node.children.append(captured)
         }
         return node

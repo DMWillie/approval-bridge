@@ -18,24 +18,18 @@ enum FlattenedMCPProfile {
         guard let nodes = root.boundedFlatten(maxNodes: 80, maxDepth: 15),
               nodes.allSatisfy({ ["AXGroup", "AXStaticText"].contains($0.role) }),
               let exact = MCPApprovalProfile.text(root) else { return nil }
-        let value: String
-        if exact.hasPrefix("Running ") {
-            value = String(exact.dropFirst("Running ".count))
-        } else {
-            let leaves = nodes.filter { $0.children.isEmpty && $0.role == "AXStaticText" }.map(\.label)
-            guard leaves.first == "Running", leaves.count > 1 else { return nil }
-            let tail = leaves.dropFirst().joined()
-            value = tail.hasPrefix(" ") ? String(tail.dropFirst()) : tail
-        }
-        let fields = value.components(separatedBy: " in ")
-        guard fields.count == 2, MCPApprovalProfile.identity(fields[0]), MCPApprovalProfile.identity(fields[1]),
-              fields[0].range(of: "^[A-Za-z0-9_][A-Za-z0-9_.:-]*$", options: .regularExpression) != nil else { return nil }
-        return Header(tool: fields[0], server: fields[1])
+        if let parsed = ApprovalText.mcpHeader(exact) { return Header(tool: parsed.tool, server: parsed.server) }
+        let leaves = nodes.filter { $0.children.isEmpty && $0.role == "AXStaticText" }.map(\.label)
+        guard let first = leaves.first, ApprovalText.running.contains(first), leaves.count > 1 else { return nil }
+        let tail = leaves.dropFirst().joined()
+        let value = tail.hasPrefix(" ") ? String(tail.dropFirst()) : tail
+        guard let parsed = ApprovalText.mcpDetails(value) else { return nil }
+        return Header(tool: parsed.tool, server: parsed.server)
     }
 
     /// Derive the exact postorder-free indices of subtrees, without identifying nodes by equal text.
-    static func layout(_ root: Node) -> [(node: Node, descendants: Range<Int>)]? {
-        guard root.boundedFlatten(maxNodes: 800, maxDepth: 35) != nil else { return nil }
+    static func layout(_ root: Node, maxNodes: Int = 800) -> [(node: Node, descendants: Range<Int>)]? {
+        guard root.boundedFlatten(maxNodes: maxNodes, maxDepth: 35) != nil else { return nil }
         var items: [(Node, Range<Int>)] = []
         func visit(_ node: Node) {
             let index = items.count

@@ -35,7 +35,7 @@ enum NativeSummaryProfile {
 
     static func match(_ root: Node, cursorVersion: String?, permitsFileProjection: Bool = false) -> ApprovalMatch? {
         guard permitsFileProjection || !NativeFileProfile.hasFileSignals(root) else { return nil }
-        guard cursorVersion == version, root.role == "AXGroup", root.enabled, isRoot(root.classes),
+        guard CursorCompatibility.nativeCard(cursorVersion), root.role == "AXGroup", root.enabled, isRoot(root.classes),
               let items = FlattenedMCPProfile.layout(root), items.count <= 160 else { return nil }
         let nodes = items.map(\.node)
         guard nodes.allSatisfy({ ["AXGroup", "AXStaticText", "AXButton", "AXImage"].contains($0.role) }),
@@ -53,6 +53,8 @@ enum NativeSummaryProfile {
         let skips = buttons.filter { nodes[$0].classes.contains("ui-button") && ApprovalPolicy.buttonLabel(nodes[$0].label) == "Skip" }
         guard runs.count == 1, skips.count == 1 else { return nil }
         let run = runs[0], skip = skips[0], header = headers[0], shell = shells[0]
+        guard FlattenedMCPProfile.header(nodes[header]) == nil,
+              !nodes.contains(where: { $0.classes.contains(MCPApprovalProfile.strong) }) else { return nil }
         guard nodes[run].enabled, nodes[skip].enabled, nodes[run].children.isEmpty, nodes[skip].children.isEmpty,
               nodes[header].role == "AXGroup", !nodes[header].classes.contains("ui-tool-call-line--clickable"),
               items[shell].descendants.contains(header), items[shell].descendants.contains(run), items[shell].descendants.contains(skip),
@@ -61,9 +63,14 @@ enum NativeSummaryProfile {
         func parent(_ index: Int) -> Int? {
             nodes.indices.prefix(index).reversed().first { items[$0].descendants.contains(index) }
         }
-        guard let card = parent(run), parent(skip) == card, nodes[card].role == "AXGroup",
-              cardClasses.isSubset(of: Set(nodes[card].classes)), items[card].descendants.contains(header),
-              items[shell].descendants.contains(card) else { return nil }
+        if CursorCompatibility.currentEnvelope(cursorVersion) {
+            guard let boundary = CurrentApprovalProfile.envelope(root), boundary.run == run, boundary.skip == skip,
+                  items[boundary.card].descendants.contains(header) else { return nil }
+        } else {
+            guard let card = parent(run), parent(skip) == card, nodes[card].role == "AXGroup",
+                  cardClasses.isSubset(of: Set(nodes[card].classes)), items[card].descendants.contains(header),
+                  items[shell].descendants.contains(card) else { return nil }
+        }
         guard risks.count == 1, let risk = risks.first, risk > max(run, skip),
               !items[shell].descendants.contains(risk),
               let reason = text(nodes[risk]), !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }

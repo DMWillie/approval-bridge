@@ -10,11 +10,14 @@ enum CardProfiles {
 
     static func rootProfile(_ node: Node) -> String? {
         guard node.role == "AXGroup", node.enabled else { return nil }
+        if AgentTrayProfile.isRoot(node.classes) { return "agent_tray_3.34.23" }
         if FileApprovalProfile.isRow(node.classes) {
             if ShellRowProfile.present(in: node) { return "shell_transcript_3.32.24" }
             return MCPApprovalProfile.present(in: node) ? "mcp_pending_parameters" : "outside_workspace_file"
         }
         if NativeSummaryProfile.isRoot(node.classes) {
+            if ShellRowProfile.present(in: node) { return "shell_risk_stack_3.34.23" }
+            if MCPApprovalProfile.present(in: node) { return "mcp_risk_stack_3.34.23" }
             return NativeFileProfile.hasFileSignals(node) ? "native_file_3.32.25" : "native_summary_3.32.25"
         }
         if node.classes.contains(shellRoot) && node.classes.contains(pending) { return "shell_pending" }

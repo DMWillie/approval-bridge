@@ -20,6 +20,18 @@ struct Tests {
         try! JSONSerialization.data(withJSONObject: ["requestID": id.uuidString, "decision": [choice: [:]]])
     }
     static func main() throws {
+        if let index = CommandLine.arguments.firstIndex(of: "--probe-agent-tray"), index + 1 < CommandLine.arguments.count {
+            try AgentTrayTests.probe(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+            return
+        }
+        if let index = CommandLine.arguments.firstIndex(of: "--probe-live-shell"), index + 1 < CommandLine.arguments.count {
+            try CurrentShellLiveTests.probe(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+            return
+        }
+        if let index = CommandLine.arguments.firstIndex(of: "--probe-named-file"), index + 1 < CommandLine.arguments.count {
+            try NativeFileTests.probeNamed(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+            return
+        }
         if let index = CommandLine.arguments.firstIndex(of: "--probe-flat-mcp"), index + 1 < CommandLine.arguments.count {
             try FlattenedMCPTests.probe(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
             return
@@ -141,6 +153,11 @@ struct Tests {
         FlattenedMCPTests.run()
         try NativeSummaryTests.run()
         try NativeFileTests.run()
+        try LocalizedApprovalTests.run()
+        try CurrentCompatibilityTests.run()
+        try CurrentShellLiveTests.run()
+        try AgentTrayTests.run()
+        try ApprovalHistoryTests.run()
         check(try MCPProbeClient.invoke(arguments: MCPProfileTests.arguments, rejectRequest: true), "local MCP fixture rejects unsupported tool calls")
         try ScanRoundtripTests.run()
         try ScanEvidenceTests.run()

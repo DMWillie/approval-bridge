@@ -28,9 +28,8 @@ enum CompactFileHeader {
               !descendants.dropFirst().contains(where: {
                   !["AXGroup", "AXStaticText"].contains($0.role) || ($0.role == "AXGroup" && !$0.label.isEmpty)
               }),
-              let action = ["Edit", "Write", "Create"].first(where: { header.label.hasPrefix($0 + " /") }) else { return nil }
-        let path = String(header.label.dropFirst(action.count + 1))
-        guard FileApprovalProfile.validAbsolutePath(path) else { return nil }
+              let target = ApprovalText.fileHeader(header.label) else { return nil }
+        let action = target.action, path = target.path
         let texts = descendants.dropFirst().filter { $0.role == "AXStaticText" }.map(\.label)
         if !texts.isEmpty {
             let matchesLabel = texts.joined() == header.label
@@ -53,7 +52,7 @@ enum CompactFileHeader {
         return ["version_supported": cursorVersion == supportedVersion ? 1 : 0,
                 "header_buttons": headers.count,
                 "header_enabled": headers.filter(\.enabled).count,
-                "header_full_label": headers.filter { h in ["Edit /", "Write /", "Create /"].contains(where: h.label.hasPrefix) }.count,
+                "header_full_label": headers.filter { ApprovalText.fileHeader($0.label) != nil }.count,
                 "header_static_texts": children.filter { $0.role == "AXStaticText" }.count,
                 "header_labelled_groups": children.filter { $0.role == "AXGroup" && !$0.label.isEmpty }.count,
                 "header_path_markers": children.filter { $0.classes.contains(pathClass) }.count,

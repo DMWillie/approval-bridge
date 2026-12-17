@@ -83,10 +83,11 @@ enum MCPApprovalProfile {
               nodes.filter({ $0.classes.contains(action) }).count == 1,
               nodes.filter({ $0.classes.contains(details) }).count == 1,
               nodes.filter({ $0.classes.contains(strong) }).count == 1,
-              let actionText = text(actions[0]), actionText == "Running",
+              let actionText = text(actions[0]), ApprovalText.running.contains(actionText),
               let tool = text(tools[0]), identity(tool),
-              let source = text(detailNodes[0]), source.hasPrefix(tool + " in ") else { return nil }
-        let server = String(source.dropFirst((tool + " in ").count))
+              let source = text(detailNodes[0]), let parsed = ApprovalText.mcpDetails(source),
+              parsed.tool == tool else { return nil }
+        let server = parsed.server
         guard identity(server), let argumentText = text(codes[0]), !argumentText.isEmpty,
               argumentText.utf8.count <= limit,
               let data = argumentText.data(using: .utf8),

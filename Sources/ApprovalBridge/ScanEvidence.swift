@@ -9,7 +9,7 @@ final class ScanEvidence {
         "ui-tool-call-card", "ui-tool-call-card__body", "ui-button", "composer-react-virtual-plane-row",
         "virtualized-composer-messages-row", "composer-approval-guard-setting-link", "agent-panel",
         "monaco-workbench", "ui-tool-call-line", "ui-tool-call-line-action", "ui-tool-call-line-details",
-        "agent-transcript-mcp-tool-call__code", "ui-tool-call-line-detail-strong", "ui-transcript-card-footer"
+        "agent-transcript-mcp-tool-call__code", "ui-tool-call-line-detail-strong", "ui-transcript-card-footer", "ui-tray"
     ]
     private static let fields: Set<String> = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]
     private(set) var counts: [String: Int] = [:]
@@ -60,7 +60,7 @@ final class ScanEvidence {
     }
 
     static func cardShape(_ root: Node) -> [String: Any] {
-        guard root.boundedFlatten(maxNodes: 160, maxDepth: 30) != nil else {
+        guard root.boundedFlatten(maxNodes: 400, maxDepth: 30) != nil else {
             return ["complete": false, "failure": "diagnostic_shape_limit"]
         }
         var outline: [[String: Any]] = []

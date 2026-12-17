@@ -92,7 +92,7 @@ enum ScanEvidenceTests {
         let safeShape = String(decoding: try JSONSerialization.data(withJSONObject: ScanEvidence.cardShape(injected)), as: UTF8.self)
         Tests.check(!safeShape.contains("Signature") && !safeShape.contains("PRIVATE") && !safeShape.contains("example.invalid"),
                     "shape redacts arbitrary roles, classes, identifiers and labels")
-        let large = Node(role: "AXGroup", children: Array(repeating: Node(role: "AXStaticText", label: secret), count: 161))
+        let large = Node(role: "AXGroup", children: Array(repeating: Node(role: "AXStaticText", label: secret), count: 401))
         Tests.check(ScanEvidence.cardShape(large)["complete"] as? Bool == false,
                     "oversized shape reports a limit rather than silently truncating")
         let absent = RawAXFixture()

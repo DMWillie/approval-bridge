@@ -34,6 +34,8 @@ UI 校验与 AXPress 不是原子操作，仍存在极小 TOCTOU 窗口；因此
 
 审批卡片正文与窗口标题只在内存和本机 Ping Island 消息之间使用。Ping Island 自身如何展示/缓存需要遵循其设置。本客户端状态不保存命令正文、标题、任意 DOM identifier；CLI 再做字段白名单过滤。请检查截图与手动日志后再提交问题，不提交原始状态、业务参数、令牌或密码。
 
+可选审批历史写入状态目录下的 `approval-history.jsonl`（权限 0600，最多 500 条）。每条只含白名单字段：ISO-8601 时间、事件（forwarded/withdrawn/pressed/press_failed/not_pressed）、卡片类型（terminal/fileEdit/fileCreate/mcp/nativeSummary）以及允许/拒绝结果；不保存命令、路径、MCP 参数、审批正文、窗口标题或请求 ID。损坏或被篡改的行会被丢弃；诊断模式下不写入。
+
 `scan_evidence` 只统计固定的公开标记、标签来源类别（如 run/skip/empty/other）与角色、深度、窗口编号。它观察已经发生的属性读取，不增加AX请求，不保存用户字符串、散列或签名URL。单轮最多300条控件类别记录；超限计数明确标记，不能把截断的证据当作完整。此证据不参与自动批准或放宽匹配规则。
 
 ## 报告问题
