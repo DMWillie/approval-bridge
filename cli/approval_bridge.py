@@ -10,7 +10,7 @@ import stat
 import subprocess
 import sys
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 BUNDLE_ID = "org.approvalbridge.desktop"
 MAX_STATUS = 256 * 1024
 STATE_FIELDS = {

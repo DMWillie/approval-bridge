@@ -20,8 +20,17 @@ extension LiveCandidate: Equatable {
     }
 }
 
+struct LiveQuestion {
+    let pid: pid_t
+    let window: AXUIElement
+    let root: AXUIElement
+    let snapshot: AgentQuestionProfile.Snapshot
+    let windowLabel: String
+}
+
 struct ScanResult {
     var candidates: [LiveCandidate] = []
+    var questions: [LiveQuestion] = []
     var hints: [[String: Any]] = []
     var state: String = "no_cursor"
     var nodesVisited = 0
@@ -296,6 +305,20 @@ final class AccessibilityScanner {
         var failure = ""
         let rootClasses = access.classes(element)
         let trayRoot = AgentTrayProfile.isRoot(rootClasses)
+        if trayRoot, CursorCompatibility.currentEnvelope(application.version) {
+            // Questionnaire trays are not approvals. A plain capture reads only roles, classes and text/button labels
+            // (never option values) and nothing in the tray is ever pressed.
+            var questionElements: [AXUIElement] = []
+            var questionFailure = ""
+            if let snapshot = capture(element, elements: &questionElements, depth: 0, failure: &questionFailure),
+               let question = AgentQuestionProfile.evaluate(snapshot, cursorVersion: application.version).snapshot {
+                result.questions.append(LiveQuestion(pid: application.processIdentifier, window: window, root: element,
+                    snapshot: question, windowLabel: String(access.text(window, kAXTitleAttribute).prefix(240))))
+                recordCardDiagnostic(["profile": "agent_question", "matched": true, "nodes": questionElements.count,
+                    "options": question.optionCount, "approval_eligible": false])
+                return
+            }
+        }
         let nativeRoot = NativeSummaryProfile.isRoot(rootClasses) || trayRoot
         let permitCurrentControls = nativeRoot && CursorCompatibility.currentEnvelope(application.version)
         var captured = capture(element, elements: &elements, depth: 0, failure: &failure,

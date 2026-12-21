@@ -26,6 +26,10 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var clicks = 0
     private var forwarded = 0
     private var lastResult = "桥接已启动，未执行任何原生按钮操作"
+    private var questionNotifier = QuestionNotifier()
+    private var liveQuestion: LiveQuestion?
+    private var questionNotices = 0
+    private var questionJumps = 0
     func applicationDidFinishLaunching(_ notification: Notification) {
         instanceLease = try? InstanceLease.acquire()
         guard instanceLease != nil else {
@@ -189,11 +193,75 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleOpenURL(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    /// Ping Island opens `<scheme>://focus?q=<token>` when the user clicks a question notice. Only the token of the
+    /// question that is still live is honoured; the bridge raises that exact Cursor window and scrolls the tray into
+    /// view. It never presses Skip/Continue or any option.
+    @objc private func handleOpenURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        guard let raw = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
+              let url = URL(string: raw), let scheme = QuestionLink.scheme(),
+              let token = QuestionLink.token(from: url, scheme: scheme) else { return }
+        focusQuestion(token)
+    }
+
+    private func focusQuestion(_ token: UUID) {
+        guard monitoring, AXIsProcessTrusted(), questionNotifier.token == token,
+              let question = liveQuestion, question.snapshot.key == questionNotifier.key else {
+            lastResult = "提问提醒已过期，未跳转"
+            return
+        }
+        NSRunningApplication(processIdentifier: question.pid)?.activate()
+        _ = AXUIElementPerformAction(question.window, kAXRaiseAction as CFString)
+        _ = AXUIElementSetAttributeValue(question.window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementPerformAction(question.root, "AXScrollToVisible" as CFString)
+        questionJumps += 1
+        lastResult = "已跳转到 Cursor 待回答的问题；桥接不会代答"
+    }
+
+    /// Read-only notice for a pending question. `result.questions` comes from the same scan as approvals, so a
+    /// truncated scan that still identified the question does not hide the notice, and a question never becomes
+    /// an approval candidate.
+    private func updateQuestionNotice(_ result: ScanResult) {
+        let enabled = monitoring && !runMode.diagnosticsOnly && AXIsProcessTrusted()
+        let reliable = !result.truncated || !result.questions.isEmpty
+        let current = result.questions.count == 1 ? result.questions.first : nil
+        if current != nil { liveQuestion = current }
+        guard reliable || !enabled else { return }
+        let actions = questionNotifier.observe(key: current?.snapshot.key, enabled: enabled, now: RelayClock.now)
+        for action in actions {
+            switch action {
+            case .notify(let token, _):
+                guard let question = current else { continue }
+                let link = QuestionLink.scheme().map { QuestionLink.url(scheme: $0, token: token) }
+                let message = IslandProtocol.questionNotice(token: token, question: question.snapshot.text,
+                    optionCount: question.snapshot.optionCount, windowLabel: question.windowLabel, link: link)
+                questionNotices += 1
+                lastResult = "已向 Ping Island 发送提问提醒；点击提醒可跳回 Cursor 作答"
+                DispatchQueue.global(qos: .utility).async {
+                    _ = try? IslandClient.exchange(message, timeout: 2, token: CancellationToken())
+                }
+            case .end(let token):
+                if questionNotifier.token == nil { liveQuestion = nil }
+                let message = IslandProtocol.questionEnd(token: token)
+                DispatchQueue.global(qos: .utility).async {
+                    _ = try? IslandClient.exchange(message, timeout: 2, token: CancellationToken())
+                }
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         guard instanceLease != nil, window != nil else { return }
         monitoring = false
         pending?.2.cancel()
         timer?.invalidate()
+        if let token = questionNotifier.token {
+            _ = try? IslandClient.exchange(IslandProtocol.questionEnd(token: token), timeout: 1, token: CancellationToken())
+        }
         writeStatus(ScanResult(state: "stopped"))
     }
 
@@ -260,6 +328,7 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             lastResult = "旧审批请求已撤回；卡片恢复有效后会自动重新展示，不执行任何操作"
         }
         if let attempt = change.start { forward(attempt) }
+        updateQuestionNotice(result)
         if relay.phase == "retry_wait" {
             lastResult = "待审批仍保留，连接失败或关闭后自动重试；不会视为允许或拒绝"
         }
@@ -374,7 +443,7 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "state": result.state, "last_result": lastResult, "nodes_visited": result.nodesVisited,
             "scan_truncated": result.truncated, "recognized_candidates": result.candidates.count,
             "forwarded_requests": forwarded, "native_button_actions": clicks, "pending": pending != nil,
-            "supported_profile": "legacy profiles; current 3.34.23 full-risk-envelope candidates for shell, MCP, summary and file; summary parameters unavailable",
+            "supported_profile": "legacy profiles; current 3.34.23/3.35.11 full-risk-envelope candidates for shell, MCP, summary and file; Agents question trays are notice-only and never answered",
             "compatibility_candidate_version": CursorCompatibility.current, "current_renderer_ui_verified": false,
             "mcp_native_verified": false, "cursor_hooks_changed": false,
             "button_hints": runMode.diagnosticsOnly ? [] : result.hints, "role_counts": result.roleCounts,
@@ -384,7 +453,7 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "ax_read_errors": result.readErrors, "contents_fallbacks": result.contentsFallbacks,
             "shallow_tree_without_content": runMode.diagnosticsOnly ? [] : result.shallowTree,
             "menu_bar_running": statusItem != nil, "status_window_visible": window.isVisible,
-            "close_window_quits": false, "build_profile": "portable-mcp-candidate-v8",
+            "close_window_quits": false, "build_profile": "portable-question-notice-v9",
             "diagnostics_only": runMode.diagnosticsOnly,
             "diagnostic_sampling_enabled": runMode.diagnosticsOnly && !runMode.diagnosticPaused,
             "diagnostic_sampling_active": runMode.diagnosticsOnly && !runMode.diagnosticPaused && AXIsProcessTrusted(),
@@ -407,6 +476,9 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "target_process_id": result.targetPID, "target_version": result.targetVersion,
             "approval_history_file": runMode.diagnosticsOnly ? "" : historyURL.path,
             "approval_history_count": runMode.diagnosticsOnly ? 0 : ApprovalHistory.count(at: historyURL),
+            "question_notices_sent": questionNotices, "question_jumps": questionJumps,
+            "question_notice_active": questionNotifier.token != nil, "live_questions": result.questions.count,
+            "question_link_scheme": QuestionLink.scheme() ?? "",
             "recent_approval_history": runMode.diagnosticsOnly ? [] : ApprovalHistory.recent(at: historyURL),
         ]
         do { try BridgeEnvironment.saveStatus(data) }

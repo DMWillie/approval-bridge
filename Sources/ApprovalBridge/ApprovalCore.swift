@@ -180,6 +180,37 @@ enum IslandProtocol {
         ]
     }
 
+    /// Notify-only Ping Island event for a pending Cursor question. No intervention and no options are sent, so the
+    /// notice can never answer the question. The client name deliberately avoids "cursor": Ping Island matches IDE
+    /// focus profiles by that keyword and would then raise Cursor's most recent window instead of opening `link`,
+    /// which lets the bridge raise the exact window that holds the question.
+    static let questionClientName = "Agents 提问提醒"
+
+    static func questionSessionKey(_ token: UUID) -> String { "claude:agent-question-" + token.uuidString }
+
+    static func questionNotice(token: UUID, question: String, optionCount: Int, windowLabel: String, link: String?) -> [String: Any] {
+        let window = windowLabel.isEmpty ? "" : "（窗口：\(windowLabel)）"
+        let message = "Cursor Agents 有问题等你回答\(window)，共 \(optionCount) 个选项；点击此提醒跳回对应会话作答。\n\(question)"
+        var metadata = ["client_kind": "agent-question-notice", "client_name": questionClientName,
+                        "notification_type": "question_prompt", "message": message,
+                        "tool_use_id": token.uuidString]
+        if let link { metadata["launch_url"] = link }
+        return [
+            "id": UUID().uuidString, "provider": "claude", "eventType": "Notification",
+            "sessionKey": questionSessionKey(token), "title": "Cursor 提问待回答", "preview": message,
+            "status": ["kind": "waitingForInput"], "terminalContext": [String: String](),
+            "expectsResponse": false, "metadata": metadata, "sentAt": Date().timeIntervalSinceReferenceDate,
+        ]
+    }
+
+    static func questionEnd(token: UUID) -> [String: Any] {
+        ["id": UUID().uuidString, "provider": "claude", "eventType": "SessionEnd",
+         "sessionKey": questionSessionKey(token), "status": ["kind": "completed"],
+         "terminalContext": [String: String](), "expectsResponse": false,
+         "metadata": ["client_kind": "agent-question-notice", "client_name": questionClientName],
+         "sentAt": Date().timeIntervalSinceReferenceDate]
+    }
+
     static func decision(_ data: Data, expected: UUID) throws -> IslandDecision {
         guard data.count <= 262144,
               let value = try JSONSerialization.jsonObject(with: data) as? [String: Any],
