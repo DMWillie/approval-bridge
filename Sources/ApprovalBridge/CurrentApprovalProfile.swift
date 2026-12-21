@@ -12,11 +12,14 @@ enum CurrentApprovalProfile {
         let risk: Int
     }
 
-    static func envelope(_ root: Node, shell: Bool = false) -> Envelope? { envelopeEvaluation(root, shell: shell).envelope }
+    static func envelope(_ root: Node, shell: Bool = false, approveLabels: Set<String> = ["Run"]) -> Envelope? {
+        envelopeEvaluation(root, shell: shell, approveLabels: approveLabels).envelope
+    }
 
     /// Shell cards may carry the two native menu triggers rendered by Cursor 3.34.23
     /// ("Shell command options" and the autorun-mode menu). They are never press targets.
-    static func envelopeEvaluation(_ root: Node, shell: Bool = false) -> (envelope: Envelope?, failure: String) {
+    /// Summary cards may pass ["Run", "Allow"]: read-tool approvals use a fixed "Allow" caption.
+    static func envelopeEvaluation(_ root: Node, shell: Bool = false, approveLabels: Set<String> = ["Run"]) -> (envelope: Envelope?, failure: String) {
         guard root.role == "AXGroup", root.enabled,
               ShellRowProfile.riskStackClasses.isSubset(of: Set(root.classes)) else { return (nil, "root") }
         let limit = shell ? ApprovalPolicy.maximumCardNodes : 800
@@ -32,7 +35,7 @@ enum CurrentApprovalProfile {
         let cards = nodes.indices.filter { NativeSummaryProfile.cardClasses.isSubset(of: Set(nodes[$0].classes)) }
         let risks = nodes.indices.filter { ShellRowProfile.riskClasses.isSubset(of: Set(nodes[$0].classes)) }
         let buttons = nodes.indices.filter { nodes[$0].role == "AXButton" }
-        let run = buttons.filter { nodes[$0].classes.contains(shell ? CardProfiles.run : "ui-button") && ApprovalPolicy.buttonLabel(nodes[$0].label) == "Run" }
+        let run = buttons.filter { nodes[$0].classes.contains(shell ? CardProfiles.run : "ui-button") && (shell ? ["Run"] : approveLabels).contains(ApprovalPolicy.buttonLabel(nodes[$0].label)) }
         let skip = buttons.filter { nodes[$0].classes.contains(shell ? CardProfiles.skip : "ui-button") && ApprovalPolicy.buttonLabel(nodes[$0].label) == "Skip" }
         guard stacks == [0] else { return (nil, "risk_stack_boundary") }
         guard shells.count == 1 else { return (nil, "card_shell_count") }

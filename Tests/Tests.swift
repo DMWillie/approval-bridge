@@ -20,6 +20,10 @@ struct Tests {
         try! JSONSerialization.data(withJSONObject: ["requestID": id.uuidString, "decision": [choice: [:]]])
     }
     static func main() throws {
+        if let index = CommandLine.arguments.firstIndex(of: "--probe-agents-summary"), index + 1 < CommandLine.arguments.count {
+            try AgentsSummaryTests.probe(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+            return
+        }
         if let index = CommandLine.arguments.firstIndex(of: "--probe-agent-tray"), index + 1 < CommandLine.arguments.count {
             try AgentTrayTests.probe(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
             return
@@ -157,6 +161,7 @@ struct Tests {
         try CurrentCompatibilityTests.run()
         try CurrentShellLiveTests.run()
         try AgentTrayTests.run()
+        try AgentsSummaryTests.run()
         try ApprovalHistoryTests.run()
         check(try MCPProbeClient.invoke(arguments: MCPProfileTests.arguments, rejectRequest: true), "local MCP fixture rejects unsupported tool calls")
         try ScanRoundtripTests.run()

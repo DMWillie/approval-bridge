@@ -88,7 +88,7 @@ final class AccessibilityScanner {
             let root = AXUIElementCreateApplication(running.processIdentifier)
             AXUIElementSetMessagingTimeout(root, 0.3)
             application = AXScanTarget(root: root, processIdentifier: running.processIdentifier, launchDate: running.launchDate,
-                version: running.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String })
+                version: running.bundleURL.flatMap { CursorCompatibility.bundleVersion(bundleURL: $0, launchDate: running.launchDate) })
         }
         result.targetPID = application.processIdentifier
         result.targetVersion = application.version ?? "unknown"
@@ -217,7 +217,8 @@ final class AccessibilityScanner {
             inspectCard(trayRoot, window: window, application: application, expectedRun: isRun ? element : nil)
         }
         if role == kAXButtonRole, classes.contains("ui-button"), !classes.contains(CardProfiles.run), !trayHandled,
-           ApprovalPolicy.buttonLabel(access.label(element)) == "Run" {
+           ApprovalPolicy.buttonLabel(access.label(element)) == "Run" ||
+            (CursorCompatibility.currentEnvelope(application.version) && ApprovalPolicy.buttonLabel(access.label(element)) == "Allow") {
             if CursorCompatibility.currentEnvelope(application.version) {
                 inspectCurrentEnvelope(lineage, window: window, application: application, expectedRun: element)
             } else if let row = lineage.reversed().first(where: { FileApprovalProfile.isRow(access.classes($0)) }) {
@@ -336,6 +337,9 @@ final class AccessibilityScanner {
                 "compatibility": CursorCompatibility.diagnostic(snapshot, version: cursorVersion),
                 "current_shell_failure": NativeSummaryProfile.isRoot(snapshot.classes) && ShellRowProfile.present(in: snapshot) ? CurrentApprovalProfile.shellEvaluation(snapshot, cursorVersion: cursorVersion).failure : "",
                 "agent_tray_failure": trayRoot ? AgentTrayProfile.evaluate(snapshot, cursorVersion: cursorVersion).failure : "",
+                "native_summary_failure": NativeSummaryProfile.isRoot(snapshot.classes) && !ShellRowProfile.present(in: snapshot) &&
+                    !MCPApprovalProfile.present(in: snapshot) && !NativeFileProfile.hasFileSignals(snapshot)
+                    ? NativeSummaryProfile.evaluate(snapshot, cursorVersion: cursorVersion).failure : "",
                 "agent_tray_structure": trayRoot ? AgentTrayProfile.diagnostics(snapshot) : [:],
                 "tray_shape": trayRoot ? ScanEvidence.cardShape(snapshot) : [:],
                 "native_file_structure": NativeSummaryProfile.isRoot(snapshot.classes) && NativeFileProfile.hasFileSignals(snapshot) ? NativeFileProfile.diagnostics(snapshot) : [:],
