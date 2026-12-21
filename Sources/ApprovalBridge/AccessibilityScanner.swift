@@ -340,6 +340,8 @@ final class AccessibilityScanner {
                 "native_summary_failure": NativeSummaryProfile.isRoot(snapshot.classes) && !ShellRowProfile.present(in: snapshot) &&
                     !MCPApprovalProfile.present(in: snapshot) && !NativeFileProfile.hasFileSignals(snapshot)
                     ? NativeSummaryProfile.evaluate(snapshot, cursorVersion: cursorVersion).failure : "",
+                "current_mcp_failure": NativeSummaryProfile.isRoot(snapshot.classes) && !ShellRowProfile.present(in: snapshot) &&
+                    MCPApprovalProfile.present(in: snapshot) ? CurrentApprovalProfile.mcpEvaluation(snapshot, cursorVersion: cursorVersion).failure : "",
                 "agent_tray_structure": trayRoot ? AgentTrayProfile.diagnostics(snapshot) : [:],
                 "tray_shape": trayRoot ? ScanEvidence.cardShape(snapshot) : [:],
                 "native_file_structure": NativeSummaryProfile.isRoot(snapshot.classes) && NativeFileProfile.hasFileSignals(snapshot) ? NativeFileProfile.diagnostics(snapshot) : [:],

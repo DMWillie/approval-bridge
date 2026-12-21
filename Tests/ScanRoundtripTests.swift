@@ -94,7 +94,7 @@ enum ScanRoundtripTests {
         var nativeFileEvidence: [[String: Any]] = []
         var localizedEvidence: [[String: Any]] = []
         var currentEvidence: [[String: Any]] = []
-        let variants = ["terminal", "file", "mcp", "shell_row", "flattened_mcp", "native_summary", "native_file"] + LocalizedApprovalTests.families.map { "zh_" + $0 } + (CurrentCompatibilityTests.families + ["named_file", "live_shell", "agent_tray", "agents_summary"]).flatMap { ["current_" + $0, "current_zh_" + $0] }
+        let variants = ["terminal", "file", "mcp", "shell_row", "flattened_mcp", "native_summary", "native_file"] + LocalizedApprovalTests.families.map { "zh_" + $0 } + (CurrentCompatibilityTests.families + ["named_file", "live_shell", "agent_tray", "agents_summary", "agents_mcp"]).flatMap { ["current_" + $0, "current_zh_" + $0] }
         for variant in variants {
             let latest = variant.hasPrefix("current_")
             let localized = latest ? String(variant.dropFirst(8)) : variant
@@ -108,6 +108,7 @@ enum ScanRoundtripTests {
                 else if family == "live_shell" { fixture = CurrentShellLiveTests.raw(chinese: chinese) }
                 else if family == "agent_tray" { fixture = AgentTrayTests.raw(chinese: chinese) }
                 else if family == "agents_summary" { fixture = AgentsSummaryTests.raw(chinese: chinese) }
+                else if family == "agents_mcp" { fixture = AgentsMCPTests.raw(chinese: chinese) }
                 else if latest { fixture = CurrentCompatibilityTests.raw(family, chinese: chinese) }
                 else if chinese { fixture = LocalizedApprovalTests.raw(family) }
                 else {

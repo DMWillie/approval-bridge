@@ -94,28 +94,66 @@ enum CurrentApprovalProfile {
             fingerprint: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(), kind: kind)
     }
 
-    static func mcp(_ root: Node, cursorVersion: String?) -> ApprovalMatch? {
-        guard CursorCompatibility.currentEnvelope(cursorVersion), let e = envelope(root),
-              !e.nodes.contains(where: { $0.classes.contains(where: { $0.hasPrefix("ui-shell-tool-call") }) }) else { return nil }
+    static func mcp(_ root: Node, cursorVersion: String?) -> ApprovalMatch? { mcpEvaluation(root, cursorVersion: cursorVersion).match }
+
+    /// Agents window (3.35.11) names the approval card with `${action} ${providerIdentifier}/${toolName}` (`_0e` in the
+    /// renderer) while the visible header shows `${action} ${tool} in ${server}`. The provider identifier is not visible,
+    /// so it is accepted only in that exact form, with the same action word and the same tool as the visible header,
+    /// and is then forwarded verbatim so the user sees everything the native card carries.
+    static func mcpCardName(_ label: String, action: String, tool: String) -> (provider: String, tool: String)? {
+        let prefix = action + " "
+        guard !action.isEmpty, label.hasPrefix(prefix), label.utf8.count <= 300 else { return nil }
+        let rest = String(label.dropFirst(prefix.count))
+        guard let slash = rest.lastIndex(of: "/") else { return nil }
+        let provider = String(rest[..<slash]), named = String(rest[rest.index(after: slash)...])
+        guard named == tool, !provider.isEmpty, provider.utf8.count <= 128,
+              provider.range(of: "^[A-Za-z0-9_][A-Za-z0-9_.:@/-]*$", options: .regularExpression) != nil else { return nil }
+        return (provider, named)
+    }
+
+    static func mcpEvaluation(_ root: Node, cursorVersion: String?) -> (match: ApprovalMatch?, failure: String) {
+        guard CursorCompatibility.currentEnvelope(cursorVersion) else { return (nil, "version") }
+        let evaluated = envelopeEvaluation(root)
+        guard let e = evaluated.envelope else { return (nil, "envelope_" + evaluated.failure) }
+        guard !e.nodes.contains(where: { $0.classes.contains(where: { $0.hasPrefix("ui-shell-tool-call") }) }) else { return (nil, "shell_region") }
         let headers = e.nodes.indices.filter { e.nodes[$0].classes.contains(MCPApprovalProfile.line) }
         let codes = e.nodes.indices.filter { e.nodes[$0].classes.contains(MCPApprovalProfile.code) }
-        guard headers.count == 1, codes.count == 1 else { return nil }
+        guard headers.count == 1 else { return (nil, "header_count") }
+        guard codes.count == 1 else { return (nil, "parameter_block_count") }
         let header = headers[0], code = codes[0]
-        guard e.ranges[e.card].contains(header), e.ranges[e.card].contains(code),
-              !e.nodes[header].classes.contains("ui-tool-call-line--clickable"),
-              e.ranges[header].upperBound <= code, e.ranges[code].upperBound <= min(e.run, e.skip),
-              let identity = FlattenedMCPProfile.header(e.nodes[header]),
-              let args = MCPApprovalProfile.text(e.nodes[code]), !args.isEmpty, args.utf8.count <= MCPApprovalProfile.limit,
+        guard e.ranges[e.card].contains(header), e.ranges[e.card].contains(code) else { return (nil, "region_outside_card") }
+        guard !e.nodes[header].classes.contains("ui-tool-call-line--clickable") else { return (nil, "header_clickable") }
+        guard e.ranges[header].upperBound <= code, e.ranges[code].upperBound <= min(e.run, e.skip) else { return (nil, "region_order") }
+        guard let identity = FlattenedMCPProfile.header(e.nodes[header]) else { return (nil, "header_identity") }
+        guard let args = MCPApprovalProfile.text(e.nodes[code]), !args.isEmpty, args.utf8.count <= MCPApprovalProfile.limit,
               let bytes = args.data(using: .utf8),
-              let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any], !object.isEmpty,
-              let risk = NativeSummaryProfile.text(e.nodes[e.risk]), !risk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              emptyOutside(e, regions: [header, code, e.risk]) else { return nil }
+              let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any], !object.isEmpty else { return (nil, "parameters") }
+        guard let risk = NativeSummaryProfile.text(e.nodes[e.risk]), !risk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return (nil, "risk_text") }
         let strong = e.nodes.indices.filter { e.nodes[$0].classes.contains(MCPApprovalProfile.strong) }
-        guard strong.count <= 1 else { return nil }
+        guard strong.count <= 1 else { return (nil, "tool_marker_count") }
         if let index = strong.first {
-            guard e.ranges[header].contains(index), MCPApprovalProfile.text(e.nodes[index]) == identity.tool else { return nil }
+            guard e.ranges[header].contains(index), MCPApprovalProfile.text(e.nodes[index]) == identity.tool else { return (nil, "tool_marker_mismatch") }
         }
-        return result(root, e, content: "原生显示服务：\(identity.server)\n原生显示工具：\(identity.tool)\n完整可见参数（原文）：\n\(args)\n原生风险说明（原文片段分行保留）：\n\(risk)\n仅响应当前同一张原生卡，不持久放行；显示名不是后端请求 ID。", kind: .mcp)
+        let headerText = MCPApprovalProfile.text(e.nodes[header]) ?? ""
+        let action = e.nodes[header].boundedFlatten(maxNodes: 80, maxDepth: 15)?
+            .first(where: { $0.role == "AXStaticText" && $0.children.isEmpty })?.label
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        var cardName: String?
+        let excluded = [header, code, e.risk, e.run, e.skip].map { e.ranges[$0] }
+        for index in e.nodes.indices where !excluded.contains(where: { $0.contains(index) }) {
+            let node = e.nodes[index]
+            guard ["AXGroup", "AXScrollArea"].contains(node.role) else { return (nil, "unexpected_node") }
+            if node.label.isEmpty { continue }
+            guard index == e.card else { return (nil, "container_label") }
+            if collapsed(node.label) == collapsed(headerText) { continue }
+            guard mcpCardName(node.label, action: action, tool: identity.tool) != nil else { return (nil, "card_name") }
+            cardName = node.label
+        }
+        var content = "原生显示服务：\(identity.server)\n原生显示工具：\(identity.tool)\n"
+        if let cardName { content += "原生卡片无障碍名称（含界面未显示的提供方标识，原文）：\(cardName)\n" }
+        content += "完整可见参数（原文）：\n\(args)\n原生风险说明（原文片段分行保留）：\n\(risk)\n仅响应当前同一张原生卡，不持久放行；显示名不是后端请求 ID。"
+        guard let match = result(root, e, content: content, kind: .mcp) else { return (nil, "fingerprint_limit") }
+        return (match, "none")
     }
 
     static func shell(_ root: Node, cursorVersion: String?) -> ApprovalMatch? { shellEvaluation(root, cursorVersion: cursorVersion).match }
