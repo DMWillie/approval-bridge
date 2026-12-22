@@ -4,7 +4,7 @@ import Security
 /// Local-only storage; no paths or preferences from the development prototype are reused.
 enum BridgeEnvironment {
     static let identifier = "org.approvalbridge.desktop"
-    static let version = "0.4.1"
+    static let version = "0.4.2"
     static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ApprovalBridge", isDirectory: true)

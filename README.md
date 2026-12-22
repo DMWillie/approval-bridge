@@ -20,6 +20,7 @@
 - 3.32.24 完整参数 MCP 必须保留完整 JSON 与原生风险说明；3.32.25 动作摘要模式**不具备完整参数或页面目标信息**，弹窗明确提示该限制，不推断隐藏内容或安全等级。
 - 新版文件候选保留完整路径和原生警告，Settings 不是批准目标；文件校验失败不回退摘要。未知布局、沙箱提权和信任提示不支持。
 - Agents 窗口的 **提问托盘**（问题 + 字母选项 + Other... + Skip/Continue）不是审批，永远不会成为允许/拒绝候选。桥接只向 Ping Island 发送一条只读提醒（仅问题正文和选项数量，不含任何选项文字、不读取已勾选状态或自由输入答案），不提供任何可点击的作答按钮；提醒按 Ping Island 的“已转交终端处理的问题”通道发送（`suppress_in_app_prompt=true`、无 intervention），因此灵动岛会像审批一样自动展开、播放提醒音并显示注意力指示，但卡片上没有任何作答控件；点击提醒列表里的该行会打开 `approvalbridge://focus?q=<token>` 回到本应用，由桥接聚焦发起该问题的 Cursor 窗口并把托盘滚动到可见位置，作答仍在 Cursor 内完成。提醒不回应答而消失时会结束对应的 Ping Island 会话。
+- Agents 窗口的 **后台会话待审批**：Cursor 会把已暂停等待用户处理（`awaiting: approval` 或 `input`）但当前未显示的会话写入 `~/Library/Application Support/Cursor/molten/interrupted-turns.json`。桥接只读该文件（加上会话的 `meta.json` 标题/工作区），并可选地读取被动 hook 记录（`tools/cursor_hook_observer.py` 只追加记录并始终返回 `{}`，不拦截、不改变 Cursor 自动执行规则；自动放行的调用不会转发）得到正在等待的工具摘要，向 Ping Island 发送一条可自动弹出的只读提醒。点击提醒会激活 Cursor 并在会话侧边栏按下标题匹配的会话项（只按已存在的 AXPress 元素，不模拟键盘或坐标），切换到该会话后由常规原生卡片流程转发真正的审批。当前可见会话已有原生审批候选在转发时不重复提醒。该能力仅在合成夹具与文件解析层面验证，真实界面切换尚未逐项验收。
 - 中英文文案使用固定词表：支持“运行／跳过／设置”、中文文件动作和“运行中 服务 中的 工具”等模板；支持中英混排，路径、JSON 和风险说明保持原文。中文文件警告仅支持有限候选句式，不做关键词猜测；中文实机 UI 尚未逐类验收，原有版本及结构限制不变。
 
 **支持版本与真实验收边界见 [compatibility](docs/compatibility.md)。安全模型见 [SECURITY](SECURITY.md)。**
@@ -95,7 +96,7 @@ python3 -B cli/approval_bridge.py inspect --json
 make package
 ```
 
-生成 `dist/approval-bridge-0.4.1-source.zip` 与文件摘要。采用源码白名单，拒绝 symlink，检查部分私钥标记、当前 home 路径及特定内部域名，排除构建产物和运行记录。检查不覆盖所有凭据或内部地址，也不会自动约束 Git 暂存区；发布前仍须核对实际提交清单及权属。
+生成 `dist/approval-bridge-0.4.2-source.zip` 与文件摘要。采用源码白名单，拒绝 symlink，检查部分私钥标记、当前 home 路径及特定内部域名，排除构建产物和运行记录。检查不覆盖所有凭据或内部地址，也不会自动约束 Git 暂存区；发布前仍须核对实际提交清单及权属。
 
 ## 目录
 

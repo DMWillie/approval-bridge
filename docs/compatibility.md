@@ -49,6 +49,15 @@
 - 点击跳转：通知的 `client_name` 刻意不含 “cursor”，使 Ping Island 不按 IDE 资料直接激活 Cursor 最近窗口，而是打开 `launch_url` = `approvalbridge://focus?q=<UUID>`。桥接校验该 UUID 仍是当前待回答的问题后，聚焦对应 Cursor 进程、置前该窗口并把托盘滚动到可见位置；过期或伪造的链接不执行任何操作。
 - 只读提醒与审批互不影响：同一窗口可同时转发真实审批并提醒提问。仅合成 16 节点实机形状复刻、故障拒绝、链接解析、状态机与协议负载测试；**未在真实 Ping Island 界面验证提醒展示与点击跳转**。
 
+## Cursor 3.35.11 后台会话待审批提醒
+
+- 现象：Agents 窗口只渲染当前显示的会话；未显示的会话即便有审批在等待，AX 树里也没有卡片，桥接只能看到当前窗口（切走时旧请求被撤回，切回后重新转发）。
+- 依据：Cursor 自己会把等待用户处理的中断会话记录在 `~/Library/Application Support/Cursor/molten/interrupted-turns.json`（`awaiting: "approval" | "input"`、`turnId`、`seenAtMs`，仅 `hostId: local`、32 位 UUID 会话且 2 小时内有效）；会话标题与工作区在 `~/.grok/agent-host-daemon/sessions/<id>/meta.json`。
+- 工具摘要：可选的被动 hook 观察器 `tools/cursor_hook_observer.py` 注册到 `~/.cursor/hooks.json` 的 `beforeShellExecution` / `beforeMCPExecution` / `preToolUse`，只把调用信息追加到 `~/Library/Application Support/CursorPingNativeBridge/hook-spool.jsonl`（0600，≤512 KB，自动裁剪）并始终输出 `{}`。因此 Cursor 的自动放行规则完全不变：自动执行的调用不会产生任何 Ping Island 请求（钩子载荷里也没有“本次是否会弹审批”的字段，桥接从不返回 `allow`/`deny`/`ask`）。等待记录与最近的 `beforeMCPExecution` / `beforeShellExecution` / `preToolUse` 记录按 `conversation_id` 和时间（±20 秒）匹配，得到“MCP 调用 browser_click（服务）：element”或“终端命令”等摘要；缺失时提醒仍发送，只是不显示具体工具。
+- 提醒：与提问提醒相同的只读注意力通知（`Notification`、`waitingForInput`、`expectsResponse=false`、无 `intervention`/选项、`suppress_in_app_prompt=true`、`launch_url=<scheme>://focus?q=<UUID>`），每个等待会话一条；等待动作变化时换新 token 重新提醒，消失 5 秒后撤销；已有可见原生审批候选（`result.candidates.count >= 1` 或正在等待 Ping Island 回应）时撤销后台提醒，避免同一审批出现两个提示。
+- 点击跳转：激活 Cursor，取其第一个窗口，在 AX 树（上限 5000 节点/60 层/4 秒）中查找标签与标题匹配且带 `AXPress` 的最近祖先并按下。匹配规则：规范化后完全相等（3 分）> 截断前缀（至少 6 字符，2 分）> 标题前 10 字符包含在标签中（1 分）；只按现有元素，不模拟键盘/坐标，也不按任何审批按钮。找不到可按下元素时不做任何点击，仅提示手动打开。
+- 限制：依赖 Cursor 3.35.11 的 molten 状态文件与侧边栏标题匹配；当前显示会话恰有原生审批候选时会抑制后台提醒；真实 Cursor 界面上的侧边栏按下/切换与真实 Ping Island 提醒展示尚未验收。
+
 ## 中英文文案
 
 - `ApprovalText` 对按钮和操作做固定语义映射，覆盖扫描入口以及终端、文件、MCP、原生摘要各 profile；不翻译 JSON、路径、工具／服务身份或风险原文。

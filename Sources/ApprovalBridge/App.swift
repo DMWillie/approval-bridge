@@ -30,6 +30,11 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var liveQuestion: LiveQuestion?
     private var questionNotices = 0
     private var questionJumps = 0
+    private var backgroundNotifier = BackgroundNotifier()
+    private var backgroundWaits: [BackgroundWait] = []
+    private var backgroundNotices = 0
+    private var backgroundJumps = 0
+    private var lastCursorPID: pid_t = 0
     func applicationDidFinishLaunching(_ notification: Notification) {
         instanceLease = try? InstanceLease.acquire()
         guard instanceLease != nil else {
@@ -205,7 +210,11 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let raw = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
               let url = URL(string: raw), let scheme = QuestionLink.scheme(),
               let token = QuestionLink.token(from: url, scheme: scheme) else { return }
-        focusQuestion(token)
+        if backgroundNotifier.active.values.contains(where: { $0.token == token }) {
+            focusBackground(token)
+        } else {
+            focusQuestion(token)
+        }
     }
 
     private func focusQuestion(_ token: UUID) {
@@ -254,6 +263,72 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// Activates Cursor and presses the sidebar item of the conversation that is waiting. It never presses an
+    /// approval button: once the conversation is visible the regular native-card flow forwards the real request.
+    private func focusBackground(_ token: UUID) {
+        guard monitoring, !runMode.diagnosticsOnly, AXIsProcessTrusted(),
+              let matched = backgroundNotifier.active.first(where: { $0.value.token == token }),
+              let wait = backgroundWaits.first(where: { $0.conversationId == matched.key && $0.key == matched.value.key }) else {
+            lastResult = "后台审批提醒已过期，未跳转"
+            return
+        }
+        guard lastCursorPID > 0, let cursor = NSRunningApplication(processIdentifier: lastCursorPID), !cursor.isTerminated else {
+            lastResult = "未找到 Cursor 进程，未跳转"
+            return
+        }
+        cursor.activate()
+        let app = AXUIElementCreateApplication(lastCursorPID)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement], let window = windows.first else {
+            lastResult = "未能读取 Cursor 窗口，未跳转"
+            return
+        }
+        _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        let access = AXAccess(source: .system)
+        guard let target = ConversationSwitcher.findTarget(in: window, title: wait.title, access: access) else {
+            lastResult = "已激活 Cursor，但未在侧边栏找到该会话；请手动打开"
+            return
+        }
+        let error = ConversationSwitcher.press(target)
+        guard error == .success else {
+            lastResult = "切换到后台会话失败（AXPress \(error.rawValue)）；请在 Cursor 中手动打开"
+            return
+        }
+        backgroundJumps += 1
+        lastResult = "已切换到后台会话；待 Cursor 显示原生审批卡后将正常转发"
+    }
+
+    /// Read-only notice for conversations Cursor itself reports as parked waiting for approval. While the visible
+    /// conversation already yields a native approval candidate (or is being forwarded), background notices are
+    /// withdrawn so Ping Island never shows two prompts for the same decision.
+    private func updateBackgroundNotices(_ result: ScanResult) {
+        let enabled = monitoring && !runMode.diagnosticsOnly && AXIsProcessTrusted()
+        let detected = enabled ? BackgroundApprovalWatcher.waits() : []
+        backgroundWaits = detected
+        let nativeActive = result.candidates.count >= 1 || pending != nil || relay.phase == "waiting"
+        let waits = (!enabled || nativeActive) ? [] : detected
+        for action in backgroundNotifier.observe(waits, enabled: enabled, now: RelayClock.now) {
+            switch action {
+            case .notify(let token, let wait):
+                let link = QuestionLink.scheme().map { QuestionLink.url(scheme: $0, token: token) }
+                let message = IslandProtocol.backgroundNotice(token: token, wait: wait, link: link)
+                backgroundNotices += 1
+                lastResult = "已向 Ping Island 发送后台审批提醒；点击提醒可切换到该会话"
+                DispatchQueue.global(qos: .utility).async {
+                    _ = try? IslandClient.exchange(message, timeout: 2, token: CancellationToken())
+                }
+            case .end(let token):
+                let message = IslandProtocol.backgroundEnd(token: token)
+                DispatchQueue.global(qos: .utility).async {
+                    _ = try? IslandClient.exchange(message, timeout: 2, token: CancellationToken())
+                }
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         guard instanceLease != nil, window != nil else { return }
         monitoring = false
@@ -261,6 +336,11 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         timer?.invalidate()
         if let token = questionNotifier.token {
             _ = try? IslandClient.exchange(IslandProtocol.questionEnd(token: token), timeout: 1, token: CancellationToken())
+        }
+        for action in backgroundNotifier.withdrawAll() {
+            if case .end(let token) = action {
+                _ = try? IslandClient.exchange(IslandProtocol.backgroundEnd(token: token), timeout: 1, token: CancellationToken())
+            }
         }
         writeStatus(ScanResult(state: "stopped"))
     }
@@ -328,7 +408,9 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             lastResult = "旧审批请求已撤回；卡片恢复有效后会自动重新展示，不执行任何操作"
         }
         if let attempt = change.start { forward(attempt) }
+        if result.targetPID > 0 { lastCursorPID = result.targetPID }
         updateQuestionNotice(result)
+        updateBackgroundNotices(result)
         if relay.phase == "retry_wait" {
             lastResult = "待审批仍保留，连接失败或关闭后自动重试；不会视为允许或拒绝"
         }
@@ -453,7 +535,7 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "ax_read_errors": result.readErrors, "contents_fallbacks": result.contentsFallbacks,
             "shallow_tree_without_content": runMode.diagnosticsOnly ? [] : result.shallowTree,
             "menu_bar_running": statusItem != nil, "status_window_visible": window.isVisible,
-            "close_window_quits": false, "build_profile": "portable-question-notice-v9",
+            "close_window_quits": false, "build_profile": "portable-background-notice-v10",
             "diagnostics_only": runMode.diagnosticsOnly,
             "diagnostic_sampling_enabled": runMode.diagnosticsOnly && !runMode.diagnosticPaused,
             "diagnostic_sampling_active": runMode.diagnosticsOnly && !runMode.diagnosticPaused && AXIsProcessTrusted(),
@@ -479,6 +561,11 @@ final class BridgeApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             "question_notices_sent": questionNotices, "question_jumps": questionJumps,
             "question_notice_active": questionNotifier.token != nil, "live_questions": result.questions.count,
             "question_link_scheme": QuestionLink.scheme() ?? "",
+            "background_waits": backgroundWaits.count,
+            "background_wait_ids": backgroundWaits.map { String($0.conversationId.prefix(8)) },
+            "background_wait_actions": backgroundWaits.map { $0.action },
+            "background_notices_sent": backgroundNotices, "background_jumps": backgroundJumps,
+            "background_notice_active": !backgroundNotifier.active.isEmpty,
             "recent_approval_history": runMode.diagnosticsOnly ? [] : ApprovalHistory.recent(at: historyURL),
         ]
         do { try BridgeEnvironment.saveStatus(data) }

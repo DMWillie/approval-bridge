@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOP_FILES = {"README.md", "LICENSE", "NOTICE", "SECURITY.md", "CONTRIBUTING.md", "Makefile", ".gitignore", "pyproject.toml"}
 TREES = {"Sources": {".swift"}, "Tests": {".swift", ".py"}, "Resources": {".plist"},
          "cli": {".py"}, "tools": {".py"}, "docs": {".md"}, "skills": {".md"}, ".github": {".yml"}}
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 
 def validate_source(path):

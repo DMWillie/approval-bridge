@@ -214,6 +214,41 @@ enum IslandProtocol {
          "sentAt": Date().timeIntervalSinceReferenceDate]
     }
 
+    /// Notify-only Ping Island event for a background Cursor conversation that Cursor itself is holding for approval
+    /// (or input). It uses the same attention mechanism as the question notice (`suppress_in_app_prompt`, no
+    /// intervention, no options): the island pops up but there is nothing to approve or answer from Ping Island.
+    /// Clicking it opens `link`, which makes the bridge switch Cursor to that conversation so the native card (and the
+    /// regular approval flow) becomes visible.
+    static let backgroundNoticeClientName = "Agents 后台审批提醒"
+    static let backgroundNoticeKind = "agent-background-notice"
+
+    static func backgroundSessionKey(_ token: UUID) -> String { "claude:agent-background-" + token.uuidString }
+
+    static func backgroundNotice(token: UUID, wait: BackgroundWait, link: String?) -> [String: Any] {
+        let heading = wait.kind == "approval" ? "Cursor 后台会话正在等待审批" : "Cursor 后台会话正在等待你的输入"
+        let workspace = wait.workspace.isEmpty ? "" : "（工作区：\(wait.workspace)）"
+        let summary = wait.summary.isEmpty ? "未记录到具体工具调用，请在 Cursor 中查看" : wait.summary
+        let message = "\(heading)：\(wait.title)\(workspace)\n待处理：\(wait.action) · \(summary)\n点击此提醒切换到该会话处理；Ping Island 不会代为批准或作答。"
+        var metadata = ["client_kind": backgroundNoticeKind, "client_name": backgroundNoticeClientName,
+                        "notification_type": "background_approval_prompt", "suppress_in_app_prompt": "true",
+                        "message": message, "tool_use_id": token.uuidString]
+        if let link { metadata["launch_url"] = link }
+        return [
+            "id": UUID().uuidString, "provider": "claude", "eventType": "Notification",
+            "sessionKey": backgroundSessionKey(token), "title": "Cursor 后台会话待处理", "preview": message,
+            "status": ["kind": "waitingForInput"], "terminalContext": [String: String](),
+            "expectsResponse": false, "metadata": metadata, "sentAt": Date().timeIntervalSinceReferenceDate,
+        ]
+    }
+
+    static func backgroundEnd(token: UUID) -> [String: Any] {
+        ["id": UUID().uuidString, "provider": "claude", "eventType": "SessionEnd",
+         "sessionKey": backgroundSessionKey(token), "status": ["kind": "completed"],
+         "terminalContext": [String: String](), "expectsResponse": false,
+         "metadata": ["client_kind": backgroundNoticeKind, "client_name": backgroundNoticeClientName],
+         "sentAt": Date().timeIntervalSinceReferenceDate]
+    }
+
     static func decision(_ data: Data, expected: UUID) throws -> IslandDecision {
         guard data.count <= 262144,
               let value = try JSONSerialization.jsonObject(with: data) as? [String: Any],
