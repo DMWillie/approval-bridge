@@ -45,7 +45,7 @@
 
 - 现象：Agents 窗口输入框托盘显示 `Question` / `Questions from …`、Minimize、字母选项复选框、`Other...`，以及 Skip 和置灰的 Continue/Next。它不是审批；旧版桥接把它当作未识别托盘，记 `summary_sources_or_actions` 并让整次扫描 `scan_incomplete_no_click`（复选框的数值型 `AXValue` 还会报 `invalid_string`）。
 - 识别：仅已核实版本，根为 `ui-tray`；托盘内恰好一个 Skip、一个 Continue/Next/继续/下一步（不要求启用，回答前原生即置灰）；1–40 个复选框或单选框；至少一个可见静态文本；出现 Run/Allow 等审批按钮、重复 Skip/主按钮、嵌套托盘或无文字均拒绝。识别只做普通 AX 读取：只读角色、类名、文本与按钮标题，从不读取选项文字、勾选值或 `Other...` 输入框内容，也不点击任何按钮。
-- 提醒内容：Ping Island `Notification` 事件、状态 `waitingForInput`、`expectsResponse=false`，没有 `intervention` 或任何可选项；正文只含问题文本（过长截断到约 600 字符）与选项数量，以及窗口标题。同一问题（正文与选项数不变）只提醒一次；问题消失约 5 秒后撤销（容忍重绘和瞬时扫描不完整）；换题、作答后再次出现新问题会重新提醒。
+- 提醒内容：Ping Island `Notification` 事件、状态 `waitingForInput`、`expectsResponse=false`，没有 `intervention` 或任何可选项；正文只含问题文本（过长截断到约 600 字符）与选项数量，以及窗口标题。元数据带 `suppress_in_app_prompt=true`，Ping Island 0.33.0 会把它当作“已转交终端处理的问题”（`needsPromptNotification`）：灵动岛自动展开并显示高亮的注意力卡片、播放提醒音（若开启声音）并在收起态显示注意力图标；因为没有 intervention，卡片不提供任何作答控件，点击该卡片本身不会跳转，点击列表中的该行才打开 `launch_url` 聚焦 Cursor。同一问题（正文与选项数不变）只提醒一次；问题消失约 5 秒后撤销（容忍重绘和瞬时扫描不完整）；换题、作答后再次出现新问题会重新提醒。
 - 点击跳转：通知的 `client_name` 刻意不含 “cursor”，使 Ping Island 不按 IDE 资料直接激活 Cursor 最近窗口，而是打开 `launch_url` = `approvalbridge://focus?q=<UUID>`。桥接校验该 UUID 仍是当前待回答的问题后，聚焦对应 Cursor 进程、置前该窗口并把托盘滚动到可见位置；过期或伪造的链接不执行任何操作。
 - 只读提醒与审批互不影响：同一窗口可同时转发真实审批并提醒提问。仅合成 16 节点实机形状复刻、故障拒绝、链接解析、状态机与协议负载测试；**未在真实 Ping Island 界面验证提醒展示与点击跳转**。
 

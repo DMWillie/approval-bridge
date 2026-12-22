@@ -274,6 +274,8 @@ enum AgentQuestionTests {
                     notice["sessionKey"] as? String == "claude:agent-question-" + t, "question notice asks for attention in its own Ping Island session")
         Tests.check(notice["metadata"] is [String: String] && metadata["launch_url"] == link && metadata["client_kind"] == "agent-question-notice" &&
                     metadata["notification_type"] == "question_prompt" && metadata["tool_use_id"] == t, "question notice carries the focus link")
+        Tests.check(metadata["suppress_in_app_prompt"] == "true" && notice["intervention"] == nil && notice["expectsResponse"] as? Bool == false,
+                    "question notice asks Ping Island for an attention notification without answer controls")
         Tests.check(!(metadata["client_name"] ?? "cursor").lowercased().contains("cursor") && metadata["client_bundle_id"] == nil &&
                     (notice["terminalContext"] as? [String: String])?.isEmpty == true && notice["cwd"] == nil,
                     "question notice is not routed to Ping Island's Cursor profile (which would ignore the focus link)")

@@ -184,6 +184,9 @@ enum IslandProtocol {
     /// notice can never answer the question. The client name deliberately avoids "cursor": Ping Island matches IDE
     /// focus profiles by that keyword and would then raise Cursor's most recent window instead of opening `link`,
     /// which lets the bridge raise the exact window that holds the question.
+    /// `suppress_in_app_prompt` makes Ping Island treat it as a terminal-routed prompt: it becomes
+    /// `needsPromptNotification`, so the island auto-expands, plays the attention sound and shows the attention
+    /// indicator, while no answer controls are offered (there is no intervention).
     static let questionClientName = "Agents 提问提醒"
 
     static func questionSessionKey(_ token: UUID) -> String { "claude:agent-question-" + token.uuidString }
@@ -192,7 +195,7 @@ enum IslandProtocol {
         let window = windowLabel.isEmpty ? "" : "（窗口：\(windowLabel)）"
         let message = "Cursor Agents 有问题等你回答\(window)，共 \(optionCount) 个选项；点击此提醒跳回对应会话作答。\n\(question)"
         var metadata = ["client_kind": "agent-question-notice", "client_name": questionClientName,
-                        "notification_type": "question_prompt", "message": message,
+                        "notification_type": "question_prompt", "suppress_in_app_prompt": "true", "message": message,
                         "tool_use_id": token.uuidString]
         if let link { metadata["launch_url"] = link }
         return [
